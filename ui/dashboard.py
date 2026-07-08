@@ -41,6 +41,26 @@ with st.sidebar:
                 except Exception as e:
                     st.error("API 서버에 연결할 수 없습니다.")
 
+    st.divider()
+    st.markdown("### 대량 리뷰 업로드 (CSV)")
+    st.info("CSV 파일을 업로드하면 최대 30개의 리뷰를 자동 분석하여 DB에 저장합니다.")
+    uploaded_file = st.file_uploader("CSV 파일 선택", type=["csv"])
+    if uploaded_file is not None:
+        if st.button("파일 분석 시작", type="primary", use_container_width=True):
+            with st.spinner("AI가 리뷰를 분석 중입니다... (1~2분 소요)"):
+                try:
+                    files = {"file": (uploaded_file.name, uploaded_file.getvalue(), "text/csv")}
+                    res = requests.post(f"{API_URL}/api/upload-csv", files=files)
+                    
+                    if res.status_code == 200:
+                        data = res.json()
+                        st.success(f"✅ {data.get('message', '업로드 완료')}")
+                        st.rerun()
+                    else:
+                        st.error(f"오류: {res.text}")
+                except Exception as e:
+                    st.error("API 서버에 연결할 수 없습니다.")
+
 tab1, tab2, tab3 = st.tabs(["📊 대시보드", "🔬 검증 (Day 4)", "🎮 게임별 분석"])
 
 with tab1:
