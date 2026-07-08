@@ -82,8 +82,25 @@ def read_reviews():
 def read_detailed_reviews():
     return get_all_analysis_results()
 
+def process_reviews_background(reviews: list, filename: str):
+    for text in reviews:
+        clean_text = preprocessor.process(str(text))
+        if not clean_text:
+            continue
+            
+        review_id = create_review(clean_text, source=f"csv:{filename}")
+        result = analyze_review_with_llm(clean_text)
+        
+        create_analysis_result(
+            review_id=review_id,
+            sentiment=result.get("sentiment", "중립"),
+            confidence=result.get("confidence", 0.0),
+            keywords=",".join(result.get("keywords", [])),
+            summary=result.get("summary", "")
+        )
+
 @app.post("/api/upload-csv")
-async def upload_csv(file: UploadFile = File(...)):
+async def upload_csv(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     if not file.filename.endswith('.csv'):
         raise HTTPException(status_code=400, detail="CSV 파일만 업로드 가능합니다.")
         
@@ -103,23 +120,7 @@ async def upload_csv(file: UploadFile = File(...)):
         
     reviews = df["review_text"].dropna().tolist()
     
-    # Process reviews
-    processed_count = 0
-    for text in reviews:
-        clean_text = preprocessor.process(str(text))
-        if not clean_text:
-            continue
-            
-        review_id = create_review(clean_text, source=f"csv:{file.filename}")
-        result = analyze_review_with_llm(clean_text)
+    # Process reviews in background
+    background_tasks.add_task(process_reviews_background, reviews, file.filename)
         
-        create_analysis_result(
-            review_id=review_id,
-            sentiment=result.get("sentiment", "중립"),
-            confidence=result.get("confidence", 0.0),
-            keywords=",".join(result.get("keywords", [])),
-            summary=result.get("summary", "")
-        )
-        processed_count += 1
-        
-    return {"status": "success", "loaded": processed_count, "message": f"성공적으로 {processed_count}개의 리뷰를 분석했습니다."}
+    return {"status": "success", "message": f"성공적으로 {len(reviews)}개의 리뷰 분석을 백그라운드에서 시작했습니다. 약 1~2분 뒤 새로고침해 보세요!"}
