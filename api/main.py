@@ -1,4 +1,6 @@
-from fastapi import FastAPI, BackgroundTasks
+from fastapi import FastAPI, BackgroundTasks, UploadFile, File, HTTPException
+import pandas as pd
+import io
 from pydantic import BaseModel
 from database.crud import (
     create_review, get_all_reviews, create_analysis_result,
@@ -79,3 +81,45 @@ def read_reviews():
 @app.get("/reviews/detailed")
 def read_detailed_reviews():
     return get_all_analysis_results()
+
+@app.post("/api/upload-csv")
+async def upload_csv(file: UploadFile = File(...)):
+    if not file.filename.endswith('.csv'):
+        raise HTTPException(status_code=400, detail="CSV 파일만 업로드 가능합니다.")
+        
+    contents = await file.read()
+    try:
+        # Read CSV using pandas
+        df = pd.read_csv(io.StringIO(contents.decode('utf-8')))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"CSV 파일 읽기 오류: {str(e)}")
+        
+    if "review_text" not in df.columns:
+        raise HTTPException(status_code=400, detail="'review_text' 열을 찾을 수 없습니다.")
+        
+    # Sample 30 reviews maximum to avoid long processing time and LLM costs
+    if len(df) > 30:
+        df = df.sample(n=30)
+        
+    reviews = df["review_text"].dropna().tolist()
+    
+    # Process reviews
+    processed_count = 0
+    for text in reviews:
+        clean_text = preprocessor.process(str(text))
+        if not clean_text:
+            continue
+            
+        review_id = create_review(clean_text, source=f"csv:{file.filename}")
+        result = analyze_review_with_llm(clean_text)
+        
+        create_analysis_result(
+            review_id=review_id,
+            sentiment=result.get("sentiment", "중립"),
+            confidence=result.get("confidence", 0.0),
+            keywords=",".join(result.get("keywords", [])),
+            summary=result.get("summary", "")
+        )
+        processed_count += 1
+        
+    return {"status": "success", "loaded": processed_count, "message": f"성공적으로 {processed_count}개의 리뷰를 분석했습니다."}
